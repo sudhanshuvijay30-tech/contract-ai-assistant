@@ -223,4 +223,6 @@ data/contracts/
 data/uploads/
 frontend/node_modules/
 frontend/dist/
+*.tsbuildinfo
+.pytest-tmp/
 infra/azure/main.parameters.local.json
