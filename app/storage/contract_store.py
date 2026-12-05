@@ -9,8 +9,11 @@ from app.schemas.contracts import (
     Clause,
     ContractRecord,
     ContractStatus,
+    DueDiligenceFinding,
     JobRecord,
     JobStatus,
+    Obligation,
+    ObligationStatus,
 )
 
 
@@ -19,6 +22,9 @@ class ContractStore(Protocol):
         ...
 
     def get_contract(self, contract_id: str) -> ContractRecord:
+        ...
+
+    def list_contracts(self) -> list[ContractRecord]:
         ...
 
     def get_clauses(self, contract_id: str) -> list[Clause]:
@@ -49,6 +55,28 @@ class ContractStore(Protocol):
     def save_audit_event(self, event: AuditEvent) -> None:
         ...
 
+    def save_obligations(self, contract_id: str, obligations: list[Obligation]) -> None:
+        ...
+
+    def list_obligations(
+        self,
+        contract_ids: list[str] | None = None,
+        status: ObligationStatus | None = None,
+        category: str | None = None,
+    ) -> list[Obligation]:
+        ...
+
+    def update_obligation(self, obligation_id: str, updates: dict[str, Any]) -> Obligation:
+        ...
+
+    def save_due_diligence(
+        self, contract_id: str, findings: list[DueDiligenceFinding]
+    ) -> None:
+        ...
+
+    def get_due_diligence(self, contract_id: str) -> list[DueDiligenceFinding]:
+        ...
+
 
 class JsonContractStore:
     def __init__(self, directory: Path):
@@ -70,6 +98,17 @@ class JsonContractStore:
         payload = self._read_json(contract_id)
         return ContractRecord.model_validate(payload["contract"])
 
+    def list_contracts(self) -> list[ContractRecord]:
+        contracts = []
+        for path in self.directory.glob("*.json"):
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+                if "contract" in payload:
+                    contracts.append(ContractRecord.model_validate(payload["contract"]))
+            except (OSError, ValueError, KeyError):
+                continue
+        return sorted(contracts, key=lambda item: item.created_at, reverse=True)
+
     def get_clauses(self, contract_id: str) -> list[Clause]:
         payload = self._read_json(contract_id)
         return [Clause.model_validate(item) for item in payload["clauses"]]
@@ -84,6 +123,61 @@ class JsonContractStore:
         contract.status = ContractStatus(status)
         payload["contract"] = contract.model_dump(mode="json")
         self._write_json(self._path(contract_id), payload)
+
+    def save_obligations(self, contract_id: str, obligations: list[Obligation]) -> None:
+        payload = self._read_json(contract_id)
+        payload["obligations"] = [item.model_dump(mode="json") for item in obligations]
+        self._write_json(self._path(contract_id), payload)
+
+    def list_obligations(
+        self,
+        contract_ids: list[str] | None = None,
+        status: ObligationStatus | None = None,
+        category: str | None = None,
+    ) -> list[Obligation]:
+        selected = set(contract_ids or [])
+        results: list[Obligation] = []
+        for contract in self.list_contracts():
+            if selected and contract.id not in selected:
+                continue
+            payload = self._read_json(contract.id)
+            results.extend(
+                Obligation.model_validate(item) for item in payload.get("obligations", [])
+            )
+        if status:
+            results = [item for item in results if item.status == status]
+        if category:
+            results = [item for item in results if item.category.value == category]
+        return sorted(results, key=lambda item: item.due_date or item.created_at)
+
+    def update_obligation(self, obligation_id: str, updates: dict[str, Any]) -> Obligation:
+        for contract in self.list_contracts():
+            payload = self._read_json(contract.id)
+            obligations = payload.get("obligations", [])
+            for index, item in enumerate(obligations):
+                if item.get("id") == obligation_id:
+                    obligation = Obligation.model_validate(item).model_copy(
+                        update={**updates, "updated_at": datetime.now(UTC)}
+                    )
+                    obligations[index] = obligation.model_dump(mode="json")
+                    payload["obligations"] = obligations
+                    self._write_json(self._path(contract.id), payload)
+                    return obligation
+        raise NotFoundError(f"Obligation '{obligation_id}' was not found.")
+
+    def save_due_diligence(
+        self, contract_id: str, findings: list[DueDiligenceFinding]
+    ) -> None:
+        payload = self._read_json(contract_id)
+        payload["due_diligence"] = [item.model_dump(mode="json") for item in findings]
+        self._write_json(self._path(contract_id), payload)
+
+    def get_due_diligence(self, contract_id: str) -> list[DueDiligenceFinding]:
+        payload = self._read_json(contract_id)
+        return [
+            DueDiligenceFinding.model_validate(item)
+            for item in payload.get("due_diligence", [])
+        ]
 
     def save_job(self, job: JobRecord) -> None:
         self._write_json(self._job_path(job.id), job.model_dump(mode="json"))

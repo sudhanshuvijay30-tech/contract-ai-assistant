@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Any
@@ -51,6 +53,35 @@ class JobStatus(StrEnum):
 
 class JobType(StrEnum):
     CONTRACT_INGESTION = "contract_ingestion"
+
+
+class ObligationCategory(StrEnum):
+    PAYMENT = "payment"
+    RENEWAL = "renewal"
+    NOTICE = "notice"
+    REPORTING = "reporting"
+    AUDIT = "audit"
+    DATA_PROTECTION = "data_protection"
+    SERVICE_LEVEL = "service_level"
+    DELIVERY = "delivery"
+    INSURANCE = "insurance"
+    CONFIDENTIALITY = "confidentiality"
+    TERMINATION = "termination"
+    OTHER = "other"
+
+
+class ObligationStatus(StrEnum):
+    OPEN = "open"
+    IN_PROGRESS = "in_progress"
+    COMPLETED = "completed"
+    WAIVED = "waived"
+
+
+class DueDiligenceStatus(StrEnum):
+    PASS = "pass"
+    REVIEW = "review"
+    MISSING = "missing"
+    NOT_APPLICABLE = "not_applicable"
 
 
 class ContractMetadata(BaseModel):
@@ -119,6 +150,83 @@ class Clause(BaseModel):
     end_char: int = Field(ge=0)
     confidence: float = Field(default=0.75, ge=0, le=1)
     source: str = "heuristic"
+
+
+class Obligation(BaseModel):
+    id: str = Field(default_factory=lambda: f"obl-{uuid4().hex}")
+    contract_id: str
+    clause_id: str | None = None
+    category: ObligationCategory = ObligationCategory.OTHER
+    title: str
+    description: str
+    responsible_party: str | None = None
+    counterparty: str | None = None
+    trigger: str | None = None
+    due_date: datetime | None = None
+    recurrence: str | None = None
+    owner: str | None = None
+    status: ObligationStatus = ObligationStatus.OPEN
+    source_page: int | None = None
+    source_text: str
+    confidence: float = Field(default=0.7, ge=0, le=1)
+    review_note: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class DueDiligenceFinding(BaseModel):
+    id: str = Field(default_factory=lambda: f"dd-{uuid4().hex}")
+    contract_id: str
+    checklist_item: str
+    status: DueDiligenceStatus
+    severity: RiskLevel = RiskLevel.MEDIUM
+    explanation: str
+    recommendation: str
+    clause_id: str | None = None
+    source_page: int | None = None
+    evidence: str | None = None
+    reviewer_status: str = "pending"
+    reviewer_note: str | None = None
+    created_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+
+class ObligationListResponse(BaseModel):
+    obligations: list[Obligation]
+    total: int
+
+
+class ObligationUpdateRequest(BaseModel):
+    status: ObligationStatus | None = None
+    owner: str | None = None
+    due_date: datetime | None = None
+    review_note: str | None = None
+
+
+class DueDiligenceReviewRequest(BaseModel):
+    reviewer_status: str = Field(pattern="^(confirmed|dismissed|needs_follow_up)$")
+    reviewer_note: str | None = None
+
+
+class DueDiligenceResponse(BaseModel):
+    contract_id: str
+    findings: list[DueDiligenceFinding]
+    overall_status: DueDiligenceStatus
+
+
+class PortfolioQuestionRequest(BaseModel):
+    question: str = Field(min_length=3)
+    contract_ids: list[str] = Field(default_factory=list)
+    top_k: int = Field(default=8, ge=1, le=30)
+    use_llm: bool = True
+    llm_provider: AIProvider | None = None
+    llm_model: str | None = None
+
+
+class PortfolioQuestionResponse(BaseModel):
+    question: str
+    answer: str
+    obligations: list[Obligation] = Field(default_factory=list)
+    sources: list[SourceSnippet] = Field(default_factory=list)
 
 
 class ContractUploadResponse(BaseModel):

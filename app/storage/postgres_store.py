@@ -10,16 +10,21 @@ from app.schemas.contracts import (
     ContractMetadata,
     ContractRecord,
     ContractStatus,
+    DueDiligenceFinding,
     JobRecord,
     JobStatus,
     JobType,
+    Obligation,
+    ObligationStatus,
 )
 from app.storage.database import (
     AuditEventRow,
     Base,
     ClauseRow,
     ContractRow,
+    DueDiligenceFindingRow,
     JobRow,
+    ObligationRow,
     make_engine,
     make_session_factory,
 )
@@ -68,6 +73,24 @@ class PostgresContractStore:
             metadata=ContractMetadata.model_validate(row.metadata_json or {}),
         )
 
+    def list_contracts(self) -> list[ContractRecord]:
+        with self.session_factory() as session:
+            rows = session.query(ContractRow).order_by(ContractRow.created_at.desc()).all()
+            return [
+                ContractRecord(
+                    id=row.id,
+                    filename=row.filename,
+                    content_type=row.content_type,
+                    sha256=row.sha256,
+                    size_bytes=row.size_bytes,
+                    page_count=row.page_count,
+                    created_at=row.created_at,
+                    status=ContractStatus(row.status),
+                    metadata=ContractMetadata.model_validate(row.metadata_json or {}),
+                )
+                for row in rows
+            ]
+
     def get_clauses(self, contract_id: str) -> list[Clause]:
         with self.session_factory() as session:
             rows = (
@@ -89,6 +112,57 @@ class PostgresContractStore:
             if row is None:
                 raise NotFoundError(f"Contract '{contract_id}' was not found.")
             row.status = ContractStatus(status).value
+
+    def save_obligations(self, contract_id: str, obligations: list[Obligation]) -> None:
+        with self.session_factory.begin() as session:
+            session.query(ObligationRow).filter_by(contract_id=contract_id).delete()
+            session.add_all([self._obligation_to_row(item) for item in obligations])
+
+    def list_obligations(
+        self,
+        contract_ids: list[str] | None = None,
+        status: ObligationStatus | None = None,
+        category: str | None = None,
+    ) -> list[Obligation]:
+        with self.session_factory() as session:
+            query = session.query(ObligationRow)
+            if contract_ids:
+                query = query.filter(ObligationRow.contract_id.in_(contract_ids))
+            if status:
+                query = query.filter_by(status=status.value)
+            if category:
+                query = query.filter_by(category=category)
+            rows = query.order_by(ObligationRow.due_date, ObligationRow.created_at).all()
+            return [self._row_to_obligation(row) for row in rows]
+
+    def update_obligation(self, obligation_id: str, updates: dict[str, Any]) -> Obligation:
+        with self.session_factory.begin() as session:
+            row = session.get(ObligationRow, obligation_id)
+            if row is None:
+                raise NotFoundError(f"Obligation '{obligation_id}' was not found.")
+            allowed = {"status", "owner", "review_note", "due_date"}
+            for key, value in updates.items():
+                if key in allowed:
+                    setattr(row, key, value.value if isinstance(value, ObligationStatus) else value)
+            row.updated_at = datetime.now(UTC)
+            return self._row_to_obligation(row)
+
+    def save_due_diligence(
+        self, contract_id: str, findings: list[DueDiligenceFinding]
+    ) -> None:
+        with self.session_factory.begin() as session:
+            session.query(DueDiligenceFindingRow).filter_by(contract_id=contract_id).delete()
+            session.add_all([self._finding_to_row(item) for item in findings])
+
+    def get_due_diligence(self, contract_id: str) -> list[DueDiligenceFinding]:
+        with self.session_factory() as session:
+            rows = (
+                session.query(DueDiligenceFindingRow)
+                .filter_by(contract_id=contract_id)
+                .order_by(DueDiligenceFindingRow.created_at)
+                .all()
+            )
+            return [self._row_to_finding(row) for row in rows]
 
     def save_job(self, job: JobRecord) -> None:
         try:
@@ -197,6 +271,86 @@ class PostgresContractStore:
             result_json=job.result,
             created_at=job.created_at,
             updated_at=job.updated_at,
+        )
+
+    def _obligation_to_row(self, obligation: Obligation) -> ObligationRow:
+        return ObligationRow(
+            id=obligation.id,
+            contract_id=obligation.contract_id,
+            clause_id=obligation.clause_id,
+            category=obligation.category.value,
+            title=obligation.title,
+            description=obligation.description,
+            responsible_party=obligation.responsible_party,
+            counterparty=obligation.counterparty,
+            trigger=obligation.trigger,
+            due_date=obligation.due_date,
+            recurrence=obligation.recurrence,
+            owner=obligation.owner,
+            status=obligation.status.value,
+            source_page=obligation.source_page,
+            source_text=obligation.source_text,
+            confidence=obligation.confidence,
+            review_note=obligation.review_note,
+            created_at=obligation.created_at,
+            updated_at=obligation.updated_at,
+        )
+
+    def _row_to_obligation(self, row: ObligationRow) -> Obligation:
+        return Obligation(
+            id=row.id,
+            contract_id=row.contract_id,
+            clause_id=row.clause_id,
+            category=row.category,
+            title=row.title,
+            description=row.description,
+            responsible_party=row.responsible_party,
+            counterparty=row.counterparty,
+            trigger=row.trigger,
+            due_date=row.due_date,
+            recurrence=row.recurrence,
+            owner=row.owner,
+            status=row.status,
+            source_page=row.source_page,
+            source_text=row.source_text,
+            confidence=row.confidence,
+            review_note=row.review_note,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+    def _finding_to_row(self, finding: DueDiligenceFinding) -> DueDiligenceFindingRow:
+        return DueDiligenceFindingRow(
+            id=finding.id,
+            contract_id=finding.contract_id,
+            checklist_item=finding.checklist_item,
+            status=finding.status.value,
+            severity=finding.severity.value,
+            explanation=finding.explanation,
+            recommendation=finding.recommendation,
+            clause_id=finding.clause_id,
+            source_page=finding.source_page,
+            evidence=finding.evidence,
+            reviewer_status=finding.reviewer_status,
+            reviewer_note=finding.reviewer_note,
+            created_at=finding.created_at,
+        )
+
+    def _row_to_finding(self, row: DueDiligenceFindingRow) -> DueDiligenceFinding:
+        return DueDiligenceFinding(
+            id=row.id,
+            contract_id=row.contract_id,
+            checklist_item=row.checklist_item,
+            status=row.status,
+            severity=row.severity,
+            explanation=row.explanation,
+            recommendation=row.recommendation,
+            clause_id=row.clause_id,
+            source_page=row.source_page,
+            evidence=row.evidence,
+            reviewer_status=row.reviewer_status,
+            reviewer_note=row.reviewer_note,
+            created_at=row.created_at,
         )
 
     def _row_to_job(self, row: JobRow) -> JobRecord:

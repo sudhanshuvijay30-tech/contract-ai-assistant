@@ -407,6 +407,185 @@ def render_ask(client: ContractAPIClient) -> None:
         st.session_state.messages.append({"role": "assistant", "content": response["answer"]})
 
 
+def render_obligations(client: ContractAPIClient) -> None:
+    st.subheader("Obligation Management")
+    col_a, col_b = st.columns(2)
+    with col_a:
+        status = st.selectbox(
+            "Status",
+            ["all", "open", "in_progress", "completed", "waived"],
+            key="obligation_status_filter",
+        )
+    with col_b:
+        category = st.selectbox(
+            "Category",
+            ["all", "payment", "renewal", "notice", "reporting", "audit",
+             "data_protection", "service_level", "delivery", "insurance",
+             "confidentiality", "termination", "other"],
+            key="obligation_category_filter",
+        )
+    try:
+        response = client.list_obligations(
+            status=None if status == "all" else status,
+            category=None if category == "all" else category,
+        )
+    except APIClientError as exc:
+        render_error(exc)
+        return
+    obligations = response.get("obligations", [])
+    st.caption(f"{response.get('total', len(obligations))} obligation(s)")
+    if not obligations:
+        st.info("No obligations have been extracted from uploaded contracts yet.")
+        return
+    try:
+        contracts = {item["id"]: item for item in client.list_contracts()}
+    except APIClientError as exc:
+        render_error(exc)
+        return
+    rows = []
+    for item in obligations:
+        contract = contracts.get(item["contract_id"], {})
+        rows.append({
+            "Contract": contract.get("filename", item["contract_id"]),
+            "Obligation": item["title"],
+            "Category": format_label(item["category"]),
+            "Responsible party": item.get("responsible_party") or "Unspecified",
+            "Due date": (item.get("due_date") or "")[:10],
+            "Recurrence": item.get("recurrence") or "",
+            "Owner": item.get("owner") or "Unassigned",
+            "Status": format_label(item["status"]),
+            "Confidence": f"{item['confidence']:.0%}",
+            "ID": item["id"],
+        })
+    st.dataframe(rows, hide_index=True, width="stretch")
+    selected_id = st.selectbox(
+        "Update obligation",
+        [item["id"] for item in obligations],
+        format_func=lambda value: next(
+            f"{item['title']} ({item['contract_id']})" for item in obligations if item["id"] == value
+        ),
+    )
+    selected = next(item for item in obligations if item["id"] == selected_id)
+    with st.expander("Source and update"):
+        st.write(selected["description"])
+        st.caption(f"Source page: {selected.get('source_page') or 'not identified'}")
+        st.write(selected["source_text"])
+        owner = st.text_input("Owner", value=selected.get("owner") or "")
+        new_status = st.selectbox(
+            "New status",
+            ["open", "in_progress", "completed", "waived"],
+            index=["open", "in_progress", "completed", "waived"].index(selected["status"]),
+            key=f"obligation_update_{selected_id}",
+        )
+        note = st.text_input("Review note", value=selected.get("review_note") or "")
+        if st.button("Save obligation", type="primary"):
+            try:
+                client.update_obligation(
+                    selected_id,
+                    {"owner": owner or None, "status": new_status, "review_note": note or None},
+                )
+                st.success("Obligation updated")
+                st.rerun()
+            except APIClientError as exc:
+                render_error(exc)
+
+
+def render_due_diligence(client: ContractAPIClient) -> None:
+    st.subheader("Legal Due Diligence")
+    try:
+        contracts = client.list_contracts()
+    except APIClientError as exc:
+        render_error(exc)
+        return
+    if not contracts:
+        st.info("Upload a contract to run the due-diligence checklist.")
+        return
+    contract_id = st.selectbox(
+        "Contract",
+        [item["id"] for item in contracts],
+        format_func=lambda value: next(
+            f"{item['filename']} ({value})" for item in contracts if item["id"] == value
+        ),
+        key="diligence_contract",
+    )
+    try:
+        response = client.due_diligence(contract_id)
+    except APIClientError as exc:
+        render_error(exc)
+        return
+    st.metric("Checklist status", format_label(response["overall_status"]))
+    for finding in response["findings"]:
+        with st.expander(
+            f"{finding['checklist_item']} · {format_label(finding['status'])} · {finding['severity'].upper()}"
+        ):
+            st.write(finding["explanation"])
+            st.info(finding["recommendation"])
+            if finding.get("source_page"):
+                st.caption(f"Evidence page: {finding['source_page']}")
+            if finding.get("evidence"):
+                st.write(finding["evidence"])
+            st.caption(f"Review: {finding['reviewer_status']}")
+            review_status = st.selectbox(
+                "Reviewer decision",
+                ["pending", "confirmed", "dismissed", "needs_follow_up"],
+                index=["pending", "confirmed", "dismissed", "needs_follow_up"].index(
+                    finding["reviewer_status"]
+                ),
+                key=f"finding_status_{finding['id']}",
+            )
+            review_note = st.text_input(
+                "Reviewer note", value=finding.get("reviewer_note") or "",
+                key=f"finding_note_{finding['id']}",
+            )
+            if st.button("Save review", key=f"save_finding_{finding['id']}"):
+                if review_status == "pending":
+                    st.warning("Choose a review decision before saving.")
+                else:
+                    try:
+                        client.review_due_diligence(
+                            contract_id, finding["id"], review_status, review_note or None
+                        )
+                        st.success("Review saved")
+                        st.rerun()
+                    except APIClientError as exc:
+                        render_error(exc)
+
+
+def render_portfolio_ask(client: ContractAPIClient) -> None:
+    st.subheader("Ask Across Contracts")
+    st.caption("Ask about recorded obligations across your uploaded contract portfolio.")
+    try:
+        contracts = client.list_contracts()
+    except APIClientError as exc:
+        render_error(exc)
+        return
+    selected = st.multiselect(
+        "Limit to contracts (optional)",
+        [item["id"] for item in contracts],
+        format_func=lambda value: next(
+            item["filename"] for item in contracts if item["id"] == value
+        ),
+    )
+    question = st.text_input(
+        "Question",
+        placeholder="Which contracts have renewal or notice obligations?",
+    )
+    use_llm = st.toggle("Use selected AI provider to summarize results", value=False)
+    if st.button("Ask portfolio", type="primary", disabled=len(question.strip()) < 3):
+        try:
+            provider, model = selected_llm()
+            response = client.ask_portfolio(
+                question.strip(), selected or None, use_llm, provider, model
+            )
+        except APIClientError as exc:
+            render_error(exc)
+            return
+        st.write(response["answer"])
+        for source in response.get("sources", []):
+            with st.expander(f"{source['title']} · {page_label(source)}"):
+                st.write(source["text"])
+
+
 def render_list(title: str, items: list[str]) -> None:
     if not items:
         return
@@ -451,8 +630,8 @@ def main() -> None:
     st.title("Contract AI Assistant")
     st.caption("Upload, review, compare, and question contracts through the FastAPI backend.")
 
-    upload_tab, clauses_tab, risks_tab, compare_tab, ask_tab = st.tabs(
-        ["Upload", "Clauses", "Risks", "Compare", "Ask"]
+    upload_tab, clauses_tab, risks_tab, diligence_tab, obligations_tab, ask_tab, portfolio_tab, compare_tab = st.tabs(
+        ["Upload", "Clauses", "Risks", "Due diligence", "Obligations", "Ask", "Portfolio Q&A", "Compare"]
     )
     with upload_tab:
         render_upload(client)
@@ -460,10 +639,16 @@ def main() -> None:
         render_clauses(client)
     with risks_tab:
         render_risks(client)
+    with diligence_tab:
+        render_due_diligence(client)
+    with obligations_tab:
+        render_obligations(client)
     with compare_tab:
         render_compare(client)
     with ask_tab:
         render_ask(client)
+    with portfolio_tab:
+        render_portfolio_ask(client)
 
 
 if __name__ == "__main__":

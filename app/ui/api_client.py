@@ -65,6 +65,55 @@ class ContractAPIClient:
     def get_contract(self, contract_id: str) -> dict[str, Any]:
         return self._request("GET", f"/contracts/{contract_id}")
 
+    def list_contracts(self) -> list[dict[str, Any]]:
+        payload = self._request("GET", "/contracts")
+        return payload.get("data", [])
+
+    def list_obligations(
+        self, status: str | None = None, category: str | None = None
+    ) -> dict[str, Any]:
+        params = {}
+        if status:
+            params["status"] = status
+        if category:
+            params["category"] = category
+        return self._request("GET", "/obligations", params=params)
+
+    def update_obligation(self, obligation_id: str, updates: dict[str, Any]) -> dict[str, Any]:
+        return self._request("PATCH", f"/obligations/{obligation_id}", json=updates)
+
+    def due_diligence(self, contract_id: str) -> dict[str, Any]:
+        return self._request("GET", f"/contracts/{contract_id}/due-diligence")
+
+    def review_due_diligence(
+        self, contract_id: str, finding_id: str, reviewer_status: str, reviewer_note: str | None
+    ) -> dict[str, Any]:
+        return self._request(
+            "PATCH",
+            f"/contracts/{contract_id}/due-diligence/{finding_id}",
+            json={"reviewer_status": reviewer_status, "reviewer_note": reviewer_note},
+        )
+
+    def ask_portfolio(
+        self,
+        question: str,
+        contract_ids: list[str] | None = None,
+        use_llm: bool = False,
+        llm_provider: str | None = None,
+        llm_model: str | None = None,
+    ) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/portfolio/ask",
+            json={
+                "question": question,
+                "contract_ids": contract_ids or [],
+                "use_llm": use_llm,
+                "llm_provider": llm_provider,
+                "llm_model": llm_model,
+            },
+        )
+
     def list_clauses(self, contract_id: str) -> dict[str, Any]:
         return self._request("GET", f"/contracts/{contract_id}/clauses")
 

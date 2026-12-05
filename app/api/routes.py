@@ -16,8 +16,16 @@ from app.schemas.contracts import (
     ContractMetadata,
     ContractRecord,
     ContractUploadResponse,
+    DueDiligenceReviewRequest,
+    DueDiligenceResponse,
     HealthResponse,
     JobResponse,
+    Obligation,
+    ObligationStatus,
+    ObligationUpdateRequest,
+    ObligationListResponse,
+    PortfolioQuestionRequest,
+    PortfolioQuestionResponse,
     RiskAnalysisRequest,
     RiskAnalysisResponse,
 )
@@ -165,6 +173,85 @@ def get_contract(
     service: ContractService = Depends(get_contract_service),
 ) -> ContractRecord:
     return service.get_contract(contract_id)
+
+
+@router.get("/contracts", response_model=list[ContractRecord], tags=["contracts"])
+def list_contracts(
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> list[ContractRecord]:
+    return service.list_contracts()
+
+
+@router.get("/obligations", response_model=ObligationListResponse, tags=["obligations"])
+def list_obligations(
+    contract_id: list[str] | None = Query(None),
+    status_filter: ObligationStatus | None = Query(None, alias="status"),
+    category: str | None = Query(None),
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> ObligationListResponse:
+    return service.list_obligations(contract_id, status_filter, category)
+
+
+@router.patch("/obligations/{obligation_id}", response_model=Obligation, tags=["obligations"])
+def update_obligation(
+    obligation_id: str,
+    request: ObligationUpdateRequest,
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> Obligation:
+    updates = request.model_dump(exclude_unset=True)
+    return service.update_obligation(obligation_id, updates)
+
+
+@router.get(
+    "/contracts/{contract_id}/due-diligence",
+    response_model=DueDiligenceResponse,
+    tags=["analysis"],
+)
+def get_due_diligence(
+    contract_id: str,
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> DueDiligenceResponse:
+    return service.get_due_diligence(contract_id)
+
+
+@router.patch(
+    "/contracts/{contract_id}/due-diligence/{finding_id}",
+    response_model=DueDiligenceResponse,
+    tags=["analysis"],
+)
+def review_due_diligence(
+    contract_id: str,
+    finding_id: str,
+    request: DueDiligenceReviewRequest,
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> DueDiligenceResponse:
+    return service.review_due_diligence(
+        contract_id, finding_id, request.reviewer_status, request.reviewer_note
+    )
+
+
+@router.post(
+    "/portfolio/ask",
+    response_model=PortfolioQuestionResponse,
+    tags=["assistant"],
+)
+async def ask_portfolio(
+    request: PortfolioQuestionRequest,
+    _actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> PortfolioQuestionResponse:
+    return await service.ask_portfolio(request)
 
 
 @router.get(

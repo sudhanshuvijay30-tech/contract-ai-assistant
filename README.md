@@ -11,6 +11,12 @@ LangChain, OpenAI GPT-5, Ollama, ChromaDB, PostgreSQL, Redis/RQ, Streamlit, and 
 - Agentic LangGraph workflows for ingestion, metadata, retrieval, risk, compliance,
   negotiation, comparison, and Q&A.
 - Metadata-aware ChromaDB vector indexing for contract-aware Q&A.
+- Contract-level legal due-diligence checklist with evidence, severity, recommendations,
+  and reviewer dispositions. Findings are decision support, not legal advice.
+- Obligation extraction and cross-contract obligation register with categories, responsible
+  party, trigger, explicit due dates, recurrence, owner, status, confidence, and source text.
+- Portfolio natural-language Q&A over recorded obligations, with source snippets and
+  optional Ollama/OpenAI summarization.
 - Local deterministic embeddings by default, with optional OpenAI embeddings.
 - Ollama-first local AI analysis, with optional GPT-5 through OpenAI.
 - Bearer-token API authentication, rate limiting, request IDs, JSON production logs,
@@ -173,6 +179,38 @@ curl -X POST "http://localhost:8000/contracts/{contract_id}/ask" \
   }'
 ```
 
+List all contracts and filter obligations across the portfolio:
+
+```bash
+curl "http://localhost:8000/contracts"
+curl "http://localhost:8000/obligations?category=renewal&status=open"
+```
+
+Get a contract's due-diligence checklist and save a reviewer decision:
+
+```bash
+curl "http://localhost:8000/contracts/{contract_id}/due-diligence"
+curl -X PATCH "http://localhost:8000/contracts/{contract_id}/due-diligence/{finding_id}" \
+  -H "Content-Type: application/json" \
+  -d '{"reviewer_status":"needs_follow_up","reviewer_note":"Confirm governing law with counsel."}'
+```
+
+Ask a natural-language question across the obligation register:
+
+```bash
+curl -X POST "http://localhost:8000/portfolio/ask" \
+  -H "Content-Type: application/json" \
+  -d '{"question":"Which suppliers have annual renewal obligations?","use_llm":false}'
+```
+
+The Streamlit **Due diligence** tab presents checklist findings and review controls. The
+**Obligations** tab shows a filterable register for all stored contracts. **Portfolio Q&A**
+searches that register and returns supporting clause excerpts; enable AI summarization to
+use the currently selected Ollama/OpenAI provider. Dates are only populated when explicitly
+identified in clause text; relative triggers such as "within 30 days" are retained as text
+instead of being converted into an assumed calendar date. Review extracted records before
+using them operationally.
+
 When auth is enabled, include:
 
 ```bash
@@ -225,6 +263,10 @@ Alembic migration files are included for the PostgreSQL metadata layer:
 ```bash
 alembic upgrade head
 ```
+
+After pulling an update that adds a migration, run `alembic upgrade head` before starting
+the API/worker against an existing PostgreSQL database. In particular, the obligation and
+due-diligence features require migration `0002_obligations_due_diligence`.
 
 For local Docker Compose demos, `DATABASE_AUTO_CREATE=true` creates the tables automatically.
 Use Alembic-managed migrations for shared or production databases.

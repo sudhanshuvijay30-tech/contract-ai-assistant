@@ -1,4 +1,7 @@
+import re
+
 from app.core.config import Settings
+from app.core.errors import NotFoundError
 from app.graphs.contract_graph import (
     ClauseComparisonWorkflow,
     ContractIngestionWorkflow,
@@ -16,12 +19,21 @@ from app.schemas.contracts import (
     ContractMetadata,
     ContractRecord,
     ContractUploadResponse,
+    DueDiligenceFinding,
+    DueDiligenceResponse,
+    DueDiligenceStatus,
+    Obligation,
+    ObligationListResponse,
+    ObligationStatus,
+    PortfolioQuestionRequest,
+    PortfolioQuestionResponse,
     RiskAnalysisRequest,
 )
 from app.services.ai import ContractAIService
 from app.services.clause_parser import ClauseParser
 from app.services.comparison import ClauseComparator
 from app.services.metadata import ContractMetadataExtractor
+from app.services.legal_review import LegalDueDiligence, ObligationExtractor
 from app.services.pdf import PDFTextExtractor
 from app.services.risk_rules import RiskRuleEngine
 from app.storage.contract_store import ContractStore
@@ -46,6 +58,8 @@ class ContractService:
         self.clause_parser = clause_parser
         self.pdf_extractor = pdf_extractor
         self.metadata_extractor = metadata_extractor
+        self.obligation_extractor = ObligationExtractor()
+        self.legal_due_diligence = LegalDueDiligence()
         self.risk_rules = RiskRuleEngine()
         self.comparator = ClauseComparator()
 
@@ -78,6 +92,11 @@ class ContractService:
             llm_model,
             metadata,
         )
+        clauses = self.store.get_clauses(response.contract.id)
+        obligations = self.obligation_extractor.extract(response.contract.id, clauses)
+        findings = self.legal_due_diligence.check(response.contract.id, clauses)
+        self.store.save_obligations(response.contract.id, obligations)
+        self.store.save_due_diligence(response.contract.id, findings)
         self.audit(
             "contract.uploaded",
             actor=actor,
@@ -92,6 +111,168 @@ class ContractService:
 
     def get_contract(self, contract_id: str) -> ContractRecord:
         return self.store.get_contract(contract_id)
+
+    def list_contracts(self) -> list[ContractRecord]:
+        return self.store.list_contracts()
+
+    def list_obligations(
+        self,
+        contract_ids: list[str] | None = None,
+        status: ObligationStatus | None = None,
+        category: str | None = None,
+    ) -> ObligationListResponse:
+        obligations = self.store.list_obligations(contract_ids, status, category)
+        return ObligationListResponse(obligations=obligations, total=len(obligations))
+
+    def update_obligation(self, obligation_id: str, updates: dict) -> Obligation:
+        obligation = self.store.update_obligation(obligation_id, updates)
+        self.audit(
+            "obligation.updated",
+            contract_id=obligation.contract_id,
+            metadata={"obligation_id": obligation_id, **updates},
+        )
+        return obligation
+
+    def get_due_diligence(self, contract_id: str) -> DueDiligenceResponse:
+        self.store.get_contract(contract_id)
+        findings = self.store.get_due_diligence(contract_id)
+        status = (
+            DueDiligenceStatus.MISSING
+            if any(item.status == DueDiligenceStatus.MISSING for item in findings)
+            else DueDiligenceStatus.REVIEW
+            if any(item.status == DueDiligenceStatus.REVIEW for item in findings)
+            else DueDiligenceStatus.PASS
+        )
+        return DueDiligenceResponse(
+            contract_id=contract_id,
+            findings=findings,
+            overall_status=status,
+        )
+
+    def review_due_diligence(
+        self, contract_id: str, finding_id: str, reviewer_status: str, reviewer_note: str | None
+    ) -> DueDiligenceResponse:
+        self.store.get_contract(contract_id)
+        findings = self.store.get_due_diligence(contract_id)
+        updated = False
+        for index, finding in enumerate(findings):
+            if finding.id == finding_id:
+                findings[index] = finding.model_copy(
+                    update={"reviewer_status": reviewer_status, "reviewer_note": reviewer_note}
+                )
+                updated = True
+                break
+        if not updated:
+            raise NotFoundError(f"Due diligence finding '{finding_id}' was not found.")
+        self.store.save_due_diligence(contract_id, findings)
+        self.audit(
+            "due_diligence.reviewed",
+            contract_id=contract_id,
+            metadata={"finding_id": finding_id, "reviewer_status": reviewer_status},
+        )
+        return self.get_due_diligence(contract_id)
+
+    async def ask_portfolio(self, request: PortfolioQuestionRequest) -> PortfolioQuestionResponse:
+        contracts = self.store.list_contracts()
+        contract_map = {item.id: item for item in contracts}
+        allowed_ids = set(request.contract_ids) if request.contract_ids else set(contract_map)
+        query_terms = {
+            token.lower()
+            for token in re.findall(r"[a-zA-Z0-9]+", request.question)
+            if len(token) > 2
+        }
+        category_terms = {
+            "payment": {"payment", "payments", "pay", "invoice", "fees"},
+            "renewal": {"renewal", "renewals", "renew", "expiry", "expiration"},
+            "notice": {"notice", "notices", "notify", "notification"},
+            "reporting": {"report", "reports", "reporting"},
+            "audit": {"audit", "audits", "inspection"},
+            "data_protection": {"privacy", "data", "security", "gdpr"},
+            "service_level": {"uptime", "availability", "sla"},
+            "delivery": {"delivery", "deliver", "milestone"},
+        }
+        expanded_terms = set(query_terms)
+        for category, synonyms in category_terms.items():
+            if query_terms.intersection(synonyms):
+                expanded_terms.add(category)
+                expanded_terms.update(synonyms)
+        broad_query = bool(query_terms.intersection({"all", "every"}))
+        matches = []
+        for item in self.store.list_obligations(contract_ids=list(allowed_ids)):
+            searchable = " ".join(
+                [item.category.value, item.title, item.description, item.responsible_party or "", item.trigger or ""]
+            ).lower()
+            overlap = expanded_terms.intersection(re.findall(r"[a-zA-Z0-9]+", searchable))
+            if overlap or not query_terms or broad_query:
+                matches.append(item)
+        matches = matches[: request.top_k]
+        clauses_by_contract = {}
+        source_items = []
+        for item in matches:
+            if item.contract_id not in clauses_by_contract:
+                clauses_by_contract[item.contract_id] = {
+                    clause.id: clause for clause in self.store.get_clauses(item.contract_id)
+                }
+            clause = clauses_by_contract[item.contract_id].get(item.clause_id or "")
+            source_items.append((item, clause))
+        if not matches:
+            answer = "I could not find matching recorded obligations. Try a party, obligation type, or date term."
+        else:
+            grounded_records = []
+            for item, _clause in source_items:
+                contract = contract_map.get(item.contract_id)
+                grounded_records.append({
+                    "contract": contract.filename if contract else item.contract_id,
+                    "category": item.category.value,
+                    "title": item.title,
+                    "description": item.description,
+                    "responsible_party": item.responsible_party,
+                    "due_date": item.due_date,
+                    "recurrence": item.recurrence,
+                    "status": item.status.value,
+                    "source_page": item.source_page,
+                    "evidence": item.source_text,
+                })
+            if request.use_llm:
+                answer = await self.ai_service.answer_portfolio_question(
+                    request.question,
+                    grounded_records,
+                    llm_provider=request.llm_provider,
+                    llm_model=request.llm_model,
+                )
+            else:
+                lines = [
+                    f"{record['contract']}: {record['title']} ({record['category']}), "
+                    f"responsible party {record['responsible_party'] or 'unspecified'}, "
+                    f"{record['due_date'].date().isoformat() if record['due_date'] else 'date not specified'}, "
+                    f"status {record['status']}."
+                    for record in grounded_records
+                ]
+                answer = "Recorded obligations matching your question:\n" + "\n".join(lines)
+        sources = []
+        from app.schemas.contracts import SourceSnippet
+
+        for item, clause in source_items:
+            sources.append(
+                SourceSnippet(
+                    clause_id=item.clause_id or item.id,
+                    title=item.title,
+                    clause_type=clause.type if clause else "other",
+                    text=item.source_text,
+                    page_start=item.source_page,
+                    page_end=item.source_page,
+                )
+            )
+        self.audit(
+            "portfolio.question_answered",
+            metadata={"matched_obligations": len(matches), "use_llm": request.use_llm},
+        )
+        return PortfolioQuestionResponse(
+            question=request.question,
+            answer=answer,
+            obligations=matches,
+            sources=sources,
+        )
 
     def list_clauses(self, contract_id: str) -> ClauseListResponse:
         clauses = self.store.get_clauses(contract_id)

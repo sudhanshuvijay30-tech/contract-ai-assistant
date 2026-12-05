@@ -61,9 +61,40 @@ class AnswerDraft(BaseModel):
     cited_clause_ids: list[str] = Field(default_factory=list)
 
 
+class PortfolioAnswerDraft(BaseModel):
+    answer: str
+
+
 class ContractAIService:
     def __init__(self, settings: Settings):
         self.settings = settings
+
+    async def answer_portfolio_question(
+        self,
+        question: str,
+        obligations: list[dict],
+        llm_provider: AIProvider | None = None,
+        llm_model: str | None = None,
+    ) -> str:
+        result = await self._invoke_structured(
+            PortfolioAnswerDraft,
+            [
+                (
+                    "system",
+                    "Answer the user's question using only the supplied recorded contract "
+                    "obligations. Do not infer missing dates, parties, or legal duties. "
+                    "Mention uncertainty when records are incomplete.",
+                ),
+                (
+                    "human",
+                    f"Question: {question}\\nRecorded obligations: "
+                    f"{json.dumps(obligations, ensure_ascii=False, default=str)}",
+                ),
+            ],
+            llm_provider=llm_provider,
+            llm_model=llm_model,
+        )
+        return result.answer
 
     async def extract_clauses(
         self,
