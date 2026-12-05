@@ -14,6 +14,17 @@ def test_health_endpoint():
     assert response.json()["status"] == "ok"
 
 
+def test_local_react_dev_origin_is_allowed(monkeypatch):
+    monkeypatch.delenv("ALLOWED_ORIGINS", raising=False)
+    get_settings.cache_clear()
+    client = TestClient(create_app())
+
+    response = client.get("/health", headers={"Origin": "http://localhost:5173"})
+
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    get_settings.cache_clear()
+
+
 def test_metrics_requires_bearer_token_when_auth_enabled(monkeypatch):
     monkeypatch.setenv("AUTH_ENABLED", "true")
     monkeypatch.setenv("API_AUTH_TOKEN", "secret-token")

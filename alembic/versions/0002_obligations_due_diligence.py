@@ -7,6 +7,7 @@ Revises: 0001_enterprise_metadata
 from collections.abc import Sequence
 
 import sqlalchemy as sa
+
 from alembic import op
 
 revision: str = "0002_obligations_due_diligence"
@@ -19,7 +20,12 @@ def upgrade() -> None:
     op.create_table(
         "obligations",
         sa.Column("id", sa.String(64), primary_key=True),
-        sa.Column("contract_id", sa.String(64), sa.ForeignKey("contracts.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "contract_id",
+            sa.String(64),
+            sa.ForeignKey("contracts.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("clause_id", sa.String(128)),
         sa.Column("category", sa.String(64), nullable=False),
         sa.Column("title", sa.String(255), nullable=False),
@@ -43,7 +49,12 @@ def upgrade() -> None:
     op.create_table(
         "due_diligence_findings",
         sa.Column("id", sa.String(64), primary_key=True),
-        sa.Column("contract_id", sa.String(64), sa.ForeignKey("contracts.id", ondelete="CASCADE"), nullable=False),
+        sa.Column(
+            "contract_id",
+            sa.String(64),
+            sa.ForeignKey("contracts.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
         sa.Column("checklist_item", sa.String(255), nullable=False),
         sa.Column("status", sa.String(32), nullable=False),
         sa.Column("severity", sa.String(32), nullable=False),
@@ -56,7 +67,9 @@ def upgrade() -> None:
         sa.Column("reviewer_note", sa.Text()),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
-    op.create_index("ix_due_diligence_findings_contract_id", "due_diligence_findings", ["contract_id"])
+    op.create_index(
+        "ix_due_diligence_findings_contract_id", "due_diligence_findings", ["contract_id"]
+    )
     op.create_index("ix_due_diligence_findings_status", "due_diligence_findings", ["status"])
 
 

@@ -12,6 +12,11 @@ class BadRequestError(ContractAssistantError):
     code = "bad_request"
 
 
+class OCRUnavailableError(ContractAssistantError):
+    status_code = 503
+    code = "ocr_unavailable"
+
+
 class AuthenticationError(ContractAssistantError):
     status_code = 401
     code = "authentication_error"

@@ -1,5 +1,5 @@
 from fastapi import APIRouter, BackgroundTasks, Body, Depends, File, Query, UploadFile, status
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, Response
 
 from app import __version__
 from app.api.deps import get_contract_service, get_job_service, rate_limited, require_auth
@@ -16,14 +16,14 @@ from app.schemas.contracts import (
     ContractMetadata,
     ContractRecord,
     ContractUploadResponse,
-    DueDiligenceReviewRequest,
     DueDiligenceResponse,
+    DueDiligenceReviewRequest,
     HealthResponse,
     JobResponse,
     Obligation,
+    ObligationListResponse,
     ObligationStatus,
     ObligationUpdateRequest,
-    ObligationListResponse,
     PortfolioQuestionRequest,
     PortfolioQuestionResponse,
     RiskAnalysisRequest,
@@ -220,6 +220,29 @@ def get_due_diligence(
     service: ContractService = Depends(get_contract_service),
 ) -> DueDiligenceResponse:
     return service.get_due_diligence(contract_id)
+
+
+@router.get(
+    "/contracts/{contract_id}/report",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+    tags=["contracts"],
+)
+def export_contract_report(
+    contract_id: str,
+    actor: str = Depends(require_auth),
+    _rate_limit: None = Depends(rate_limited),
+    service: ContractService = Depends(get_contract_service),
+) -> Response:
+    content = service.export_contract_report(contract_id, actor)
+    return Response(
+        content=content,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="contract-review-{contract_id}.pdf"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.patch(

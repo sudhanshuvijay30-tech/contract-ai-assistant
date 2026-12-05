@@ -1,6 +1,7 @@
 import pytest
 
 from app.core.config import Settings
+from app.core.errors import AIProviderNotConfiguredError
 from app.schemas.contracts import ClauseComparisonRequest, ClauseInput, RiskLevel
 from app.services.ai import ContractAIService
 
@@ -81,3 +82,30 @@ async def test_ai_service_can_override_provider_per_request(tmp_path, monkeypatc
     )
 
     assert response.summary == "OpenAI was selected for this request."
+
+
+def test_provider_model_resolution_uses_configured_model_ids(tmp_path):
+    service = ContractAIService(
+        Settings(
+            chroma_persist_directory=tmp_path / "chroma",
+            ai_provider_models={"anthropic": "claude-test"},
+        )
+    )
+
+    assert service._resolve_chat_model("anthropic") == "claude-test"
+    assert service._resolve_chat_model("ollama") == "llama3.1:8b"
+
+
+def test_provider_without_model_id_has_clear_configuration_error(tmp_path):
+    service = ContractAIService(Settings(chroma_persist_directory=tmp_path / "chroma"))
+
+    with pytest.raises(AIProviderNotConfiguredError, match="AI_PROVIDER_MODELS"):
+        service._resolve_chat_model("google")
+
+
+def test_provider_enum_exposes_supported_hosted_options():
+    from app.core.ai_providers import PROVIDER_LABELS
+
+    assert len(PROVIDER_LABELS) == 12
+    assert PROVIDER_LABELS["bedrock"] == "Amazon Bedrock"
+    assert PROVIDER_LABELS["xai"] == "xAI Grok"

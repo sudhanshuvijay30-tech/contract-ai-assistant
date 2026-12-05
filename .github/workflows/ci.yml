@@ -21,12 +21,33 @@ jobs:
       - name: Unit tests
         run: pytest
 
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install frontend dependencies
+        run: npm install --no-audit --no-fund
+      - name: Type check
+        run: npm run lint
+      - name: Production build
+        run: npm run build
+      - name: Dependency audit
+        run: npm audit --audit-level=high
+
   docker-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - name: Build Docker image
         run: docker build -t contract-ai-assistant:ci .
+      - name: Build React frontend image
+        run: docker build -t contract-ai-assistant-web:ci ./frontend
 
   dependency-audit:
     runs-on: ubuntu-latest

@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "apiImage": { "value": "ghcr.io/your-org/contract-ai-assistant-api:replace-with-immutable-tag" },
+    "webImage": { "value": "ghcr.io/your-org/contract-ai-assistant-web:replace-with-immutable-tag" },
+    "apiAuthToken": { "value": "replace-with-a-long-random-token" },
+    "databaseUrl": { "value": "postgresql+psycopg://USER:PASSWORD@HOST:5432/contract_ai?sslmode=require" },
+    "redisUrl": { "value": "rediss://:PASSWORD@HOST:6380/0" },
+    "openAiApiKey": { "value": "replace-with-openai-api-key" },
+    "storageAccountName": { "value": "replace-with-existing-storage-account" },
+    "storageShareName": { "value": "contract-data" },
+    "storageAccountKey": { "value": "replace-with-storage-account-key" },
+    "registryServer": { "value": "ghcr.io" },
+    "registryUsername": { "value": "your-registry-user" },
+    "registryPassword": { "value": "replace-with-a-read-only-registry-token" }
+  }
+}

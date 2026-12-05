@@ -221,3 +221,6 @@ __marimo__/
 data/chroma/
 data/contracts/
 data/uploads/
+frontend/node_modules/
+frontend/dist/
+infra/azure/main.parameters.local.json

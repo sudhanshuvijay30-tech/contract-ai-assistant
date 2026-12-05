@@ -7,6 +7,8 @@ from typing import Any
 
 import streamlit as st
 
+from app.core.ai_providers import PROVIDER_LABELS
+from app.core.config import get_settings
 from app.schemas.contracts import ClauseType
 from app.ui.api_client import (
     APIClientError,
@@ -34,6 +36,7 @@ def init_state() -> None:
         "ai_provider": "ollama",
         "ollama_model": "llama3.1:8b",
         "openai_model": "gpt-5",
+        "provider_models": {},
         "api_token": os.getenv("STREAMLIT_API_TOKEN", ""),
         "upload_response": None,
         "clauses_response": None,
@@ -80,11 +83,14 @@ def render_status(client: ContractAPIClient) -> None:
             st.warning("API authentication is enabled.")
         st.caption(f"{health.get('app_name', 'Contract AI Assistant')} {health.get('version', '')}")
 
-        provider = st.segmented_control(
+        provider = st.selectbox(
             "AI provider",
-            options=["ollama", "openai"],
-            format_func=lambda value: "Ollama" if value == "ollama" else "GPT/OpenAI",
-            default=st.session_state.ai_provider,
+            options=list(PROVIDER_LABELS),
+            format_func=lambda value: PROVIDER_LABELS[value],
+            index=list(PROVIDER_LABELS).index(st.session_state.ai_provider)
+            if st.session_state.ai_provider in PROVIDER_LABELS
+            else 0,
+            help="Credentials and model IDs are configured in the FastAPI server's .env file.",
         )
         st.session_state.ai_provider = provider or "ollama"
         if st.session_state.ai_provider == "ollama":
@@ -92,10 +98,20 @@ def render_status(client: ContractAPIClient) -> None:
                 "Ollama model",
                 value=st.session_state.ollama_model,
             ).strip()
-        else:
+        elif st.session_state.ai_provider == "openai":
             st.session_state.openai_model = st.text_input(
                 "OpenAI model",
                 value=st.session_state.openai_model,
+            ).strip()
+        else:
+            provider_id = st.session_state.ai_provider
+            default_model = st.session_state.provider_models.get(
+                provider_id, get_settings().ai_provider_models.get(provider_id, "")
+            )
+            st.session_state.provider_models[provider_id] = st.text_input(
+                f"{PROVIDER_LABELS[provider_id]} model ID",
+                value=default_model,
+                help="Use the model/deployment ID enabled for this provider account.",
             ).strip()
 
         contract_id = st.text_input(
@@ -111,6 +127,8 @@ def selected_llm() -> tuple[str, str]:
     provider = st.session_state.ai_provider
     if provider == "openai":
         return provider, st.session_state.openai_model or "gpt-5"
+    if provider not in {"ollama", "openai"}:
+        return provider, st.session_state.provider_models.get(provider, "")
     return provider, st.session_state.ollama_model or "llama3.1:8b"
 
 
@@ -419,9 +437,21 @@ def render_obligations(client: ContractAPIClient) -> None:
     with col_b:
         category = st.selectbox(
             "Category",
-            ["all", "payment", "renewal", "notice", "reporting", "audit",
-             "data_protection", "service_level", "delivery", "insurance",
-             "confidentiality", "termination", "other"],
+            [
+                "all",
+                "payment",
+                "renewal",
+                "notice",
+                "reporting",
+                "audit",
+                "data_protection",
+                "service_level",
+                "delivery",
+                "insurance",
+                "confidentiality",
+                "termination",
+                "other",
+            ],
             key="obligation_category_filter",
         )
     try:
@@ -445,24 +475,28 @@ def render_obligations(client: ContractAPIClient) -> None:
     rows = []
     for item in obligations:
         contract = contracts.get(item["contract_id"], {})
-        rows.append({
-            "Contract": contract.get("filename", item["contract_id"]),
-            "Obligation": item["title"],
-            "Category": format_label(item["category"]),
-            "Responsible party": item.get("responsible_party") or "Unspecified",
-            "Due date": (item.get("due_date") or "")[:10],
-            "Recurrence": item.get("recurrence") or "",
-            "Owner": item.get("owner") or "Unassigned",
-            "Status": format_label(item["status"]),
-            "Confidence": f"{item['confidence']:.0%}",
-            "ID": item["id"],
-        })
+        rows.append(
+            {
+                "Contract": contract.get("filename", item["contract_id"]),
+                "Obligation": item["title"],
+                "Category": format_label(item["category"]),
+                "Responsible party": item.get("responsible_party") or "Unspecified",
+                "Due date": (item.get("due_date") or "")[:10],
+                "Recurrence": item.get("recurrence") or "",
+                "Owner": item.get("owner") or "Unassigned",
+                "Status": format_label(item["status"]),
+                "Confidence": f"{item['confidence']:.0%}",
+                "ID": item["id"],
+            }
+        )
     st.dataframe(rows, hide_index=True, width="stretch")
     selected_id = st.selectbox(
         "Update obligation",
         [item["id"] for item in obligations],
         format_func=lambda value: next(
-            f"{item['title']} ({item['contract_id']})" for item in obligations if item["id"] == value
+            f"{item['title']} ({item['contract_id']})"
+            for item in obligations
+            if item["id"] == value
         ),
     )
     selected = next(item for item in obligations if item["id"] == selected_id)
@@ -514,9 +548,26 @@ def render_due_diligence(client: ContractAPIClient) -> None:
         render_error(exc)
         return
     st.metric("Checklist status", format_label(response["overall_status"]))
+    if st.button("Prepare contract review report", key=f"prepare_report_{contract_id}"):
+        try:
+            st.session_state[f"contract_report_{contract_id}"] = client.download_contract_report(
+                contract_id
+            )
+        except APIClientError as exc:
+            render_error(exc)
+    report = st.session_state.get(f"contract_report_{contract_id}")
+    if report:
+        st.download_button(
+            "Download contract review report",
+            data=report,
+            file_name=f"contract-review-{contract_id}.pdf",
+            mime="application/pdf",
+            key=f"download_report_{contract_id}",
+        )
     for finding in response["findings"]:
         with st.expander(
-            f"{finding['checklist_item']} · {format_label(finding['status'])} · {finding['severity'].upper()}"
+            f"{finding['checklist_item']} · {format_label(finding['status'])} · "
+            f"{finding['severity'].upper()}"
         ):
             st.write(finding["explanation"])
             st.info(finding["recommendation"])
@@ -534,7 +585,8 @@ def render_due_diligence(client: ContractAPIClient) -> None:
                 key=f"finding_status_{finding['id']}",
             )
             review_note = st.text_input(
-                "Reviewer note", value=finding.get("reviewer_note") or "",
+                "Reviewer note",
+                value=finding.get("reviewer_note") or "",
                 key=f"finding_note_{finding['id']}",
             )
             if st.button("Save review", key=f"save_finding_{finding['id']}"):
@@ -630,8 +682,26 @@ def main() -> None:
     st.title("Contract AI Assistant")
     st.caption("Upload, review, compare, and question contracts through the FastAPI backend.")
 
-    upload_tab, clauses_tab, risks_tab, diligence_tab, obligations_tab, ask_tab, portfolio_tab, compare_tab = st.tabs(
-        ["Upload", "Clauses", "Risks", "Due diligence", "Obligations", "Ask", "Portfolio Q&A", "Compare"]
+    (
+        upload_tab,
+        clauses_tab,
+        risks_tab,
+        diligence_tab,
+        obligations_tab,
+        ask_tab,
+        portfolio_tab,
+        compare_tab,
+    ) = st.tabs(
+        [
+            "Upload",
+            "Clauses",
+            "Risks",
+            "Due diligence",
+            "Obligations",
+            "Ask",
+            "Portfolio Q&A",
+            "Compare",
+        ]
     )
     with upload_tab:
         render_upload(client)

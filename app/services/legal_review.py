@@ -29,9 +29,7 @@ class ObligationExtractor:
         r"\b(shall|must|will|agrees? to|is required to|may not|no later than)\b",
         re.IGNORECASE,
     )
-    DATE_RE = re.compile(
-        r"\b(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+\s+\d{1,2},\s+\d{4})\b"
-    )
+    DATE_RE = re.compile(r"\b(\d{4}-\d{2}-\d{2}|[A-Z][a-z]+\s+\d{1,2},\s+\d{4})\b")
     RECURRENCE_RE = re.compile(
         r"\b(daily|weekly|monthly|quarterly|annually|annual|each calendar year)\b",
         re.IGNORECASE,
@@ -85,7 +83,11 @@ class ObligationExtractor:
         return match.group(1) if match else None
 
     def _trigger(self, text: str) -> str | None:
-        match = re.search(r"\b(within|before|after|upon|on receipt of|no later than)\b[^.;]{0,100}", text, re.I)
+        match = re.search(
+            r"\b(within|before|after|upon|on receipt of|no later than)\b[^.;]{0,100}",
+            text,
+            re.I,
+        )
         return match.group(0).strip() if match else None
 
     def _parse_date(self, value: str) -> datetime | None:
@@ -120,17 +122,38 @@ class LegalDueDiligence:
             clause = by_type.get(clause_type)
             if clause:
                 status = DueDiligenceStatus.REVIEW
-                explanation = f"A {label.lower()} provision was found and needs review against the deal requirements."
-                recommendation = f"Confirm the {label.lower()} wording matches the approved position and applicable law."
-            elif clause_type == "renewal" and any(term in text for term in ("renew", "expiry", "expiration")):
-                clause = next((c for c in clauses if any(term in c.text.lower() for term in ("renew", "expiry", "expiration"))), None)
+                explanation = (
+                    f"A {label.lower()} provision was found and needs review "
+                    "against the deal requirements."
+                )
+                recommendation = (
+                    f"Confirm the {label.lower()} wording matches the approved "
+                    "position and applicable law."
+                )
+            elif clause_type == "renewal" and any(
+                term in text for term in ("renew", "expiry", "expiration")
+            ):
+                clause = next(
+                    (
+                        c
+                        for c in clauses
+                        if any(term in c.text.lower() for term in ("renew", "expiry", "expiration"))
+                    ),
+                    None,
+                )
                 status = DueDiligenceStatus.REVIEW
-                explanation = "Renewal or expiry language appears in the contract but was not classified as a dedicated clause."
+                explanation = (
+                    "Renewal or expiry language appears in the contract but was not "
+                    "classified as a dedicated clause."
+                )
                 recommendation = "Confirm the term, notice window, and renewal mechanics."
             else:
                 status = DueDiligenceStatus.MISSING
                 explanation = f"No {label.lower()} provision was detected by the clause extractor."
-                recommendation = f"Verify whether a {label.lower()} provision is required; add or mark not applicable after review."
+                recommendation = (
+                    f"Verify whether a {label.lower()} provision is required; "
+                    "add or mark not applicable after review."
+                )
             findings.append(
                 DueDiligenceFinding(
                     contract_id=contract_id,

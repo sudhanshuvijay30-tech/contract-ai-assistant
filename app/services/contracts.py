@@ -8,6 +8,7 @@ from app.graphs.contract_graph import (
     ContractQuestionWorkflow,
     RiskAnalysisWorkflow,
 )
+from app.graphs.legal_review_graph import ContractLegalReviewWorkflow
 from app.schemas.contracts import (
     AIProvider,
     AskContractRequest,
@@ -19,7 +20,6 @@ from app.schemas.contracts import (
     ContractMetadata,
     ContractRecord,
     ContractUploadResponse,
-    DueDiligenceFinding,
     DueDiligenceResponse,
     DueDiligenceStatus,
     Obligation,
@@ -32,9 +32,10 @@ from app.schemas.contracts import (
 from app.services.ai import ContractAIService
 from app.services.clause_parser import ClauseParser
 from app.services.comparison import ClauseComparator
-from app.services.metadata import ContractMetadataExtractor
 from app.services.legal_review import LegalDueDiligence, ObligationExtractor
+from app.services.metadata import ContractMetadataExtractor
 from app.services.pdf import PDFTextExtractor
+from app.services.reports import build_contract_report
 from app.services.risk_rules import RiskRuleEngine
 from app.storage.contract_store import ContractStore
 from app.storage.vector_store import ContractVectorRepository
@@ -60,6 +61,9 @@ class ContractService:
         self.metadata_extractor = metadata_extractor
         self.obligation_extractor = ObligationExtractor()
         self.legal_due_diligence = LegalDueDiligence()
+        self.legal_review_workflow = ContractLegalReviewWorkflow(
+            store, self.obligation_extractor, self.legal_due_diligence
+        )
         self.risk_rules = RiskRuleEngine()
         self.comparator = ClauseComparator()
 
@@ -93,10 +97,15 @@ class ContractService:
             metadata,
         )
         clauses = self.store.get_clauses(response.contract.id)
-        obligations = self.obligation_extractor.extract(response.contract.id, clauses)
-        findings = self.legal_due_diligence.check(response.contract.id, clauses)
-        self.store.save_obligations(response.contract.id, obligations)
-        self.store.save_due_diligence(response.contract.id, findings)
+        review_state = await self.legal_review_workflow.run(response.contract.id, clauses)
+        response = response.model_copy(
+            update={
+                "agent_trace": [
+                    *response.agent_trace,
+                    *review_state.get("agent_trace", []),
+                ]
+            }
+        )
         self.audit(
             "contract.uploaded",
             actor=actor,
@@ -149,6 +158,24 @@ class ContractService:
             overall_status=status,
         )
 
+    def export_contract_report(self, contract_id: str, actor: str) -> bytes:
+        contract = self.store.get_contract(contract_id)
+        findings = self.store.get_due_diligence(contract_id)
+        obligations = self.store.list_obligations(contract_ids=[contract_id])
+        risks = self.risk_rules.analyze(contract_id, self.store.get_clauses(contract_id))
+        content = build_contract_report(contract, findings, obligations, risks)
+        self.audit(
+            "contract.report.exported",
+            actor=actor,
+            contract_id=contract_id,
+            metadata={
+                "finding_count": len(findings),
+                "obligation_count": len(obligations),
+                "risk_count": len(risks.risks),
+            },
+        )
+        return content
+
     def review_due_diligence(
         self, contract_id: str, finding_id: str, reviewer_status: str, reviewer_note: str | None
     ) -> DueDiligenceResponse:
@@ -200,7 +227,13 @@ class ContractService:
         matches = []
         for item in self.store.list_obligations(contract_ids=list(allowed_ids)):
             searchable = " ".join(
-                [item.category.value, item.title, item.description, item.responsible_party or "", item.trigger or ""]
+                [
+                    item.category.value,
+                    item.title,
+                    item.description,
+                    item.responsible_party or "",
+                    item.trigger or "",
+                ]
             ).lower()
             overlap = expanded_terms.intersection(re.findall(r"[a-zA-Z0-9]+", searchable))
             if overlap or not query_terms or broad_query:
@@ -216,23 +249,28 @@ class ContractService:
             clause = clauses_by_contract[item.contract_id].get(item.clause_id or "")
             source_items.append((item, clause))
         if not matches:
-            answer = "I could not find matching recorded obligations. Try a party, obligation type, or date term."
+            answer = (
+                "I could not find matching recorded obligations. Try a party, "
+                "obligation type, or date term."
+            )
         else:
             grounded_records = []
             for item, _clause in source_items:
                 contract = contract_map.get(item.contract_id)
-                grounded_records.append({
-                    "contract": contract.filename if contract else item.contract_id,
-                    "category": item.category.value,
-                    "title": item.title,
-                    "description": item.description,
-                    "responsible_party": item.responsible_party,
-                    "due_date": item.due_date,
-                    "recurrence": item.recurrence,
-                    "status": item.status.value,
-                    "source_page": item.source_page,
-                    "evidence": item.source_text,
-                })
+                grounded_records.append(
+                    {
+                        "contract": contract.filename if contract else item.contract_id,
+                        "category": item.category.value,
+                        "title": item.title,
+                        "description": item.description,
+                        "responsible_party": item.responsible_party,
+                        "due_date": item.due_date,
+                        "recurrence": item.recurrence,
+                        "status": item.status.value,
+                        "source_page": item.source_page,
+                        "evidence": item.source_text,
+                    }
+                )
             if request.use_llm:
                 answer = await self.ai_service.answer_portfolio_question(
                     request.question,
@@ -241,13 +279,18 @@ class ContractService:
                     llm_model=request.llm_model,
                 )
             else:
-                lines = [
-                    f"{record['contract']}: {record['title']} ({record['category']}), "
-                    f"responsible party {record['responsible_party'] or 'unspecified'}, "
-                    f"{record['due_date'].date().isoformat() if record['due_date'] else 'date not specified'}, "
-                    f"status {record['status']}."
-                    for record in grounded_records
-                ]
+                lines = []
+                for record in grounded_records:
+                    due_date = (
+                        record["due_date"].date().isoformat()
+                        if record["due_date"]
+                        else "date not specified"
+                    )
+                    lines.append(
+                        f"{record['contract']}: {record['title']} ({record['category']}), "
+                        f"responsible party {record['responsible_party'] or 'unspecified'}, "
+                        f"{due_date}, status {record['status']}."
+                    )
                 answer = "Recorded obligations matching your question:\n" + "\n".join(lines)
         sources = []
         from app.schemas.contracts import SourceSnippet

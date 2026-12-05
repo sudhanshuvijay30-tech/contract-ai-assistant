@@ -85,6 +85,29 @@ class ContractAPIClient:
     def due_diligence(self, contract_id: str) -> dict[str, Any]:
         return self._request("GET", f"/contracts/{contract_id}/due-diligence")
 
+    def download_contract_report(self, contract_id: str) -> bytes:
+        headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
+        client = self.client or httpx.Client(
+            base_url=self.base_url.rstrip("/"), timeout=self.timeout_seconds
+        )
+        close_client = self.client is None
+        try:
+            response = client.get(
+                f"/contracts/{contract_id}/report", headers=headers
+            )
+            response.raise_for_status()
+            return response.content
+        except httpx.HTTPStatusError as exc:
+            raise self._api_error(exc.response) from exc
+        except httpx.RequestError as exc:
+            raise APIClientError(
+                f"Unable to reach the FastAPI service at {self.base_url}.",
+                code="api_unreachable",
+            ) from exc
+        finally:
+            if close_client:
+                client.close()
+
     def review_due_diligence(
         self, contract_id: str, finding_id: str, reviewer_status: str, reviewer_note: str | None
     ) -> dict[str, Any]:

@@ -87,7 +87,9 @@ class ObligationRow(Base):
     responsible_party: Mapped[str | None] = mapped_column(String(255), nullable=True)
     counterparty: Mapped[str | None] = mapped_column(String(255), nullable=True)
     trigger: Mapped[str | None] = mapped_column(Text, nullable=True)
-    due_date: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True, index=True)
+    due_date: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, index=True
+    )
     recurrence: Mapped[str | None] = mapped_column(String(128), nullable=True)
     owner: Mapped[str | None] = mapped_column(String(255), nullable=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, index=True)

@@ -18,6 +18,16 @@ class RiskLevel(StrEnum):
 class AIProvider(StrEnum):
     OLLAMA = "ollama"
     OPENAI = "openai"
+    ANTHROPIC = "anthropic"
+    GOOGLE = "google"
+    AZURE_OPENAI = "azure_openai"
+    GROQ = "groq"
+    MISTRAL = "mistral"
+    COHERE = "cohere"
+    BEDROCK = "bedrock"
+    DEEPSEEK = "deepseek"
+    XAI = "xai"
+    OPENROUTER = "openrouter"
 
 
 class ClauseType(StrEnum):

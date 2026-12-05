@@ -124,5 +124,17 @@ services:
       retries: 3
     restart: unless-stopped
 
+  contract-ai-assistant-web:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: contract-ai-assistant-web
+    ports:
+      - "3000:80"
+    depends_on:
+      contract-ai-assistant-api:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   postgres-data:

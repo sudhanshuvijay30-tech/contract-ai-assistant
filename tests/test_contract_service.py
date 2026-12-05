@@ -81,3 +81,7 @@ async def test_contract_service_ingests_pdf_and_runs_rule_analysis(tmp_path: Pat
         RiskAnalysisRequest(use_llm=False),
     )
     assert risks.contract_id == response.contract.id
+
+    report = service.export_contract_report(response.contract.id, actor="test-user")
+    assert report.startswith(b"%PDF-")
+    assert len(report) > 1000

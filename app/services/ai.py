@@ -5,6 +5,7 @@ from typing import TypeVar
 import httpx
 from pydantic import BaseModel, Field
 
+from app.core.ai_providers import LANGCHAIN_PROVIDER_NAMES, PROVIDER_KEY_NAMES
 from app.core.config import Settings
 from app.core.errors import AIProviderNotConfiguredError
 from app.schemas.contracts import (
@@ -278,7 +279,69 @@ class ContractAIService:
         model = self._resolve_chat_model(provider, llm_model)
         if provider == AIProvider.OLLAMA:
             return await self._invoke_ollama_structured(schema, messages, model)
-        return await self._invoke_openai_structured(schema, messages, model)
+        if provider == AIProvider.OPENAI:
+            return await self._invoke_openai_structured(schema, messages, model)
+        return await self._invoke_langchain_provider(schema, messages, provider, model)
+
+    async def _invoke_langchain_provider(
+        self,
+        schema: type[StructuredModel],
+        messages: list[tuple[str, str]],
+        provider: AIProvider,
+        model_name: str,
+    ) -> StructuredModel:
+        try:
+            from langchain.chat_models import init_chat_model
+        except ImportError as exc:
+            raise RuntimeError("langchain is required for hosted AI providers") from exc
+
+        kwargs: dict[str, object] = {
+            "model": model_name,
+            "model_provider": LANGCHAIN_PROVIDER_NAMES[provider],
+            "timeout": self.settings.llm_timeout_seconds,
+            "max_retries": self.settings.llm_max_retries,
+        }
+        api_key = self.settings.provider_api_key(provider.value)
+        if provider == AIProvider.AZURE_OPENAI:
+            if not self.settings.azure_openai_endpoint:
+                raise AIProviderNotConfiguredError(
+                    "AZURE_OPENAI_ENDPOINT is required for Azure OpenAI."
+                )
+            if not self.settings.azure_openai_api_version:
+                raise AIProviderNotConfiguredError(
+                    "AZURE_OPENAI_API_VERSION is required for Azure OpenAI."
+                )
+            kwargs.update(
+                azure_deployment=model_name,
+                azure_endpoint=self.settings.azure_openai_endpoint,
+                api_version=self.settings.azure_openai_api_version,
+            )
+            if api_key:
+                kwargs["api_key"] = api_key
+        elif provider == AIProvider.BEDROCK:
+            kwargs.update(self.settings.provider_aws_credentials())
+            if self.settings.aws_region:
+                kwargs["region_name"] = self.settings.aws_region
+        else:
+            if not api_key:
+                required = PROVIDER_KEY_NAMES.get(provider, "provider credentials")
+                raise AIProviderNotConfiguredError(
+                    f"{required} is required to use {provider.value}. Add it to the API .env file."
+                )
+            kwargs["google_api_key" if provider == AIProvider.GOOGLE else "api_key"] = api_key
+
+        try:
+            model = init_chat_model(**kwargs).with_structured_output(schema)
+            result = await model.ainvoke(messages)
+        except AIProviderNotConfiguredError:
+            raise
+        except Exception as exc:
+            raise AIProviderNotConfiguredError(
+                f"{provider.value} request failed: {exc}"
+            ) from exc
+        if isinstance(result, schema):
+            return result
+        return schema.model_validate(result)
 
     async def _invoke_openai_structured(
         self,
@@ -370,7 +433,15 @@ class ContractAIService:
         resolved_provider = self._resolve_llm_provider(provider)
         if resolved_provider == AIProvider.OLLAMA:
             return self.settings.ollama_chat_model
-        return self.settings.openai_model
+        if resolved_provider == AIProvider.OPENAI:
+            return self.settings.openai_model
+        model_name = self.settings.ai_provider_models.get(resolved_provider.value, "").strip()
+        if not model_name:
+            raise AIProviderNotConfiguredError(
+                f"AI_PROVIDER_MODELS must include a model for {resolved_provider.value}. "
+                "Configure it in the API .env file."
+            )
+        return model_name
 
     def _ollama_messages(
         self,

@@ -24,10 +24,62 @@ class Settings(BaseSettings):
         default="text-embedding-3-large",
         validation_alias="OPENAI_EMBEDDING_MODEL",
     )
-    llm_provider: Literal["ollama", "openai"] = Field(
+    llm_provider: Literal[
+        "ollama",
+        "openai",
+        "anthropic",
+        "google",
+        "azure_openai",
+        "groq",
+        "mistral",
+        "cohere",
+        "bedrock",
+        "deepseek",
+        "xai",
+        "openrouter",
+    ] = Field(
         default="ollama",
         validation_alias="LLM_PROVIDER",
     )
+    ai_provider_models: dict[str, str] = Field(
+        default_factory=dict,
+        validation_alias="AI_PROVIDER_MODELS",
+    )
+    anthropic_api_key: SecretStr | None = Field(
+        default=None, validation_alias="ANTHROPIC_API_KEY"
+    )
+    google_api_key: SecretStr | None = Field(default=None, validation_alias="GOOGLE_API_KEY")
+    azure_openai_api_key: SecretStr | None = Field(
+        default=None, validation_alias="AZURE_OPENAI_API_KEY"
+    )
+    azure_openai_endpoint: str | None = Field(
+        default=None, validation_alias="AZURE_OPENAI_ENDPOINT"
+    )
+    azure_openai_api_version: str | None = Field(
+        default=None, validation_alias="AZURE_OPENAI_API_VERSION"
+    )
+    groq_api_key: SecretStr | None = Field(default=None, validation_alias="GROQ_API_KEY")
+    mistral_api_key: SecretStr | None = Field(
+        default=None, validation_alias="MISTRAL_API_KEY"
+    )
+    cohere_api_key: SecretStr | None = Field(default=None, validation_alias="COHERE_API_KEY")
+    deepseek_api_key: SecretStr | None = Field(
+        default=None, validation_alias="DEEPSEEK_API_KEY"
+    )
+    xai_api_key: SecretStr | None = Field(default=None, validation_alias="XAI_API_KEY")
+    openrouter_api_key: SecretStr | None = Field(
+        default=None, validation_alias="OPENROUTER_API_KEY"
+    )
+    aws_access_key_id: SecretStr | None = Field(
+        default=None, validation_alias="AWS_ACCESS_KEY_ID"
+    )
+    aws_secret_access_key: SecretStr | None = Field(
+        default=None, validation_alias="AWS_SECRET_ACCESS_KEY"
+    )
+    aws_session_token: SecretStr | None = Field(
+        default=None, validation_alias="AWS_SESSION_TOKEN"
+    )
+    aws_region: str | None = Field(default=None, validation_alias="AWS_DEFAULT_REGION")
     ollama_base_url: str = Field(
         default="http://localhost:11434",
         validation_alias="OLLAMA_BASE_URL",
@@ -89,6 +141,12 @@ class Settings(BaseSettings):
     )
 
     max_upload_mb: int = Field(default=25, ge=1, validation_alias="MAX_UPLOAD_MB")
+    max_pdf_pages: int = Field(default=500, ge=1, validation_alias="MAX_PDF_PAGES")
+    ocr_enabled: bool = Field(default=True, validation_alias="OCR_ENABLED")
+    ocr_dpi: int = Field(default=200, ge=100, le=400, validation_alias="OCR_DPI")
+    ocr_min_text_chars: int = Field(
+        default=24, ge=1, validation_alias="OCR_MIN_TEXT_CHARS"
+    )
     allowed_pdf_content_types: list[str] = Field(
         default_factory=lambda: [
             "application/pdf",
@@ -107,6 +165,7 @@ class Settings(BaseSettings):
     allowed_origins: list[str] = Field(
         default_factory=lambda: [
             "http://localhost:3000",
+            "http://localhost:5173",
             "http://localhost:8000",
             "http://localhost:8501",
         ],
@@ -142,7 +201,39 @@ class Settings(BaseSettings):
     def active_chat_model(self) -> str:
         if self.llm_provider == "ollama":
             return self.ollama_chat_model
-        return self.openai_model
+        if self.llm_provider == "openai":
+            return self.openai_model
+        return self.ai_provider_models.get(self.llm_provider, "not configured")
+
+    def provider_api_key(self, provider: str) -> str | None:
+        field_name = {
+            "openai": "openai_api_key",
+            "anthropic": "anthropic_api_key",
+            "google": "google_api_key",
+            "azure_openai": "azure_openai_api_key",
+            "groq": "groq_api_key",
+            "mistral": "mistral_api_key",
+            "cohere": "cohere_api_key",
+            "deepseek": "deepseek_api_key",
+            "xai": "xai_api_key",
+            "openrouter": "openrouter_api_key",
+        }.get(provider)
+        if field_name is None:
+            return None
+        secret = getattr(self, field_name)
+        return secret.get_secret_value().strip() if secret else None
+
+    def provider_aws_credentials(self) -> dict[str, str]:
+        fields = {
+            "aws_access_key_id": self.aws_access_key_id,
+            "aws_secret_access_key": self.aws_secret_access_key,
+            "aws_session_token": self.aws_session_token,
+        }
+        return {
+            key: secret.get_secret_value()
+            for key, secret in fields.items()
+            if secret is not None and secret.get_secret_value().strip()
+        }
 
     @field_validator("allowed_origins", "allowed_pdf_content_types", mode="before")
     @classmethod
