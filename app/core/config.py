@@ -1,9 +1,10 @@
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import Field, SecretStr, field_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 class Settings(BaseSettings):
@@ -147,7 +148,7 @@ class Settings(BaseSettings):
     ocr_min_text_chars: int = Field(
         default=24, ge=1, validation_alias="OCR_MIN_TEXT_CHARS"
     )
-    allowed_pdf_content_types: list[str] = Field(
+    allowed_pdf_content_types: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
             "application/pdf",
             "application/x-pdf",
@@ -162,7 +163,7 @@ class Settings(BaseSettings):
     )
     llm_timeout_seconds: int = Field(default=60, ge=5, validation_alias="LLM_TIMEOUT_SECONDS")
     llm_max_retries: int = Field(default=2, ge=0, validation_alias="LLM_MAX_RETRIES")
-    allowed_origins: list[str] = Field(
+    allowed_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: [
             "http://localhost:3000",
             "http://localhost:5173",
@@ -238,7 +239,13 @@ class Settings(BaseSettings):
     @field_validator("allowed_origins", "allowed_pdf_content_types", mode="before")
     @classmethod
     def _split_env_list(cls, value: object) -> object:
-        if isinstance(value, str) and value and not value.strip().startswith("["):
+        if isinstance(value, str):
+            value = value.strip()
+            if value.startswith("["):
+                try:
+                    return json.loads(value)
+                except json.JSONDecodeError:
+                    return value
             return [item.strip() for item in value.split(",") if item.strip()]
         return value
 

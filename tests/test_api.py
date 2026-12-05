@@ -1,8 +1,36 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.main import create_app
+
+
+def test_allowed_origins_accept_codespaces_csv_env(monkeypatch):
+    monkeypatch.setenv(
+        "ALLOWED_ORIGINS",
+        "https://example-3000.app.github.dev,http://localhost:3000",
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.allowed_origins == [
+        "https://example-3000.app.github.dev",
+        "http://localhost:3000",
+    ]
+
+
+def test_allowed_origins_accept_json_env(monkeypatch):
+    monkeypatch.setenv(
+        "ALLOWED_ORIGINS",
+        '["https://example-3000.app.github.dev", "http://localhost:3000"]',
+    )
+
+    settings = Settings(_env_file=None)
+
+    assert settings.allowed_origins == [
+        "https://example-3000.app.github.dev",
+        "http://localhost:3000",
+    ]
 
 
 def test_health_endpoint():
