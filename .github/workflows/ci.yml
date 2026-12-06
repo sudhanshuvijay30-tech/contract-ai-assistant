@@ -19,7 +19,7 @@ jobs:
       - name: Lint
         run: ruff check .
       - name: Unit tests
-        run: pytest
+        run: python -m pytest
 
   frontend:
     runs-on: ubuntu-latest

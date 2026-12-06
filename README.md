@@ -252,7 +252,7 @@ When auth is enabled, include:
 ## Testing
 
 ```bash
-pytest
+python -m pytest
 ruff check .
 ```
 
